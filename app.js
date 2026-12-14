@@ -1,15 +1,20 @@
 'use strict';
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
-let limitBytes = 200000, resultSignature = '';
+const unitBytes = {KB: 1000, MB: 1000000};
+const minLimit = 50 * unitBytes.KB, maxLimit = 10 * unitBytes.MB;
+const defaultLimit = 200 * unitBytes.KB;
+let limitBytes = defaultLimit, sizeUnit = $('size-unit').value, resultSignature = '';
 function settingsSignature() {return JSON.stringify([format,mode,limitBytes,selectedItems().map(i=>[i.id,PageEdit.orientation(i),PageEdit.crop(i),(i.edits?.overlays||[]).map(o=>[o.id,o.x,o.y,o.w,o.h])])]);}
 function icon(name) {return UIIcons.svg(name);}
 let sources = [], items = [], results = [], format = 'jpg', mode = 'merge';
 let busy = false, cancelled = false, idCounter = 0, thumbnailChain = Promise.resolve();
+let draggedCard = null, dropTarget = null;
 let previewUrl = null, thumbnailObserver;
 let previewPdf = null, previewTask = null, previewSerial = 0, pageRenderSerial = 0, currentPdfPage = 1;
 const nextId = prefix => prefix + (++idCounter);
 const size = bytes => bytes < 1000000 ? (bytes / 1000).toFixed(1) + ' KB' : (bytes / 1000000).toFixed(1) + ' MB';
+const outputSize = bytes => (bytes / unitBytes[sizeUnit]).toLocaleString('zh-CN', {maximumFractionDigits: 6}) + ' ' + sizeUnit;
 const message = value => {$('message').textContent = value;};
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 function abortIfCancelled() {if (cancelled) throw new DOMException('已取消', 'AbortError');}
@@ -24,16 +29,24 @@ function element(tag, className, text) {
 }
 function setBusy(value) {
   busy = value;
+  if (value) clearSourceDrag();
   if (!value && $('progress').value === 100) $('progress-area').hidden = true;
   $('files').disabled = value; $('drop').setAttribute('aria-disabled', String(value));
   $('clear').disabled = value; $('download-all').disabled = value || !results.length;
   document.querySelectorAll('.batch-control, [data-file-check], [data-item-check], [data-remove], [data-move], .item-thumb, .item-edit-button').forEach(control => {
     control.disabled = value || control.dataset.boundary === 'true';
   });
+  document.querySelectorAll('.file-drag-handle').forEach(handle => {
+    handle.draggable = !value && sources.length > 1;
+  });
   refreshSelection();
 }
 function refreshSelection() {
   const count = selectedItems().length;
+  const selectAll = $('select-all');
+  // 按导出项计算全选状态，包括 PDF 内单独勾选的页面。
+  selectAll.checked = items.length > 0 && count === items.length;
+  selectAll.indeterminate = count > 0 && count < items.length;
   $('selection-count').textContent = items.length ? '已选 ' + count + ' / ' + items.length + ' 项' : '';
   $('selection-count').classList.toggle('empty-selection', items.length > 0 && count === 0);
   document.body.classList.toggle('has-materials',items.length>0);
@@ -58,21 +71,48 @@ function refreshSelection() {
     if(info)info.textContent=source.kind==='pdf'?('PDF · '+members.length+' 页 · 已选 '+checked+' 页'):source.kind.toUpperCase()+' · '+size(source.file.size);
   }
 }
-function setLimit(kb, updateInput = true) {
-  limitBytes = Math.round(Math.max(50, Math.min(10000, kb))) * 1000;
-  if (updateInput) $('size-value').value = limitBytes / 1000;
-  $('size-slider').value = Math.round(Math.log(limitBytes / 50000) / Math.log(200) * 1000);
-  $('size-slider').setAttribute('aria-valuetext', size(limitBytes));
+function setLimit(bytes, updateInput = true) {
+  // 压缩上限始终以字节记录，输入精度固定为 1 KB。
+  limitBytes = Math.round(Math.max(minLimit, Math.min(maxLimit, bytes)) / unitBytes.KB) * unitBytes.KB;
+  if (updateInput) $('size-value').value = limitBytes / unitBytes[sizeUnit];
+  $('size-slider').value = Math.round(Math.log(limitBytes / minLimit) / Math.log(maxLimit / minLimit) * 1000);
+  $('size-slider').setAttribute('aria-valuetext', outputSize(limitBytes));
   refreshSelection();
 }
-$('size-slider').oninput = e => {if (!busy) setLimit(Math.round(50 * Math.pow(200, Number(e.target.value) / 1000) / 10) * 10);};
+function refreshSizeUnit() {
+  const input = $('size-value'), divisor = unitBytes[sizeUnit];
+  input.min = minLimit / divisor;
+  input.max = maxLimit / divisor;
+  input.step = unitBytes.KB / divisor;
+  input.setAttribute('aria-label', '大小上限（' + sizeUnit + '）');
+  for (const mark of document.querySelectorAll('.size-ticks [data-bytes]')) {
+    mark.textContent = outputSize(Number(mark.dataset.bytes));
+  }
+  setLimit(limitBytes);
+  results.forEach(updateResultSize);
+}
+$('size-slider').oninput = e => {
+  if (busy) return;
+  const sliderStep = 10 * unitBytes.KB;
+  const bytes = minLimit * Math.pow(maxLimit / minLimit, Number(e.target.value) / 1000);
+  setLimit(Math.round(bytes / sliderStep) * sliderStep);
+};
 $('size-value').oninput = e => {
   if (busy) return;
-  if (e.target.checkValidity() && e.target.value !== '') setLimit(e.target.valueAsNumber, false);
+  if (e.target.checkValidity()) setLimit(e.target.valueAsNumber * unitBytes[sizeUnit], false);
   else $('convert').disabled = true;
 };
-$('size-value').onchange = e => {if (!busy) setLimit(e.target.value !== '' && Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : limitBytes / 1000);};
-$('reset-size').onclick = () => {if (!busy) setLimit(200);};
+$('size-value').onchange = e => {
+  if (busy) return;
+  const value = e.target.valueAsNumber;
+  setLimit(Number.isFinite(value) ? value * unitBytes[sizeUnit] : limitBytes);
+};
+$('size-unit').onchange = e => {
+  if (busy) return;
+  sizeUnit = e.target.value;
+  refreshSizeUnit();
+};
+$('reset-size').onclick = () => {if (!busy) setLimit(defaultLimit);};
 function showProgress(text, value = 0) {
   $('progress-area').hidden = false; $('progress-text').textContent = text; $('progress').value = value;
 }
@@ -85,19 +125,79 @@ async function removeSource(source){
   items=items.filter(i=>i.sourceId!==source.id);sources=sources.filter(s=>s!==source);renderSelection();
   if(source.url)URL.revokeObjectURL(source.url);if(source.pdf)await source.pdf.destroy().catch(()=>{});
 }
-function moveSource(source,delta){
-  if(busy)return;const index=sources.indexOf(source),to=index+delta;if(to<0||to>=sources.length)return;
-  [sources[index],sources[to]]=[sources[to],sources[index]];items=sources.flatMap(s=>sourceMembers(s));renderSelection();
-  document.getElementById(source.id)?.querySelector('[data-move="'+delta+'"]').focus();
+function moveSource(source, to, focusMove) {
+  const from = sources.indexOf(source);
+  if (busy || from < 0 || to < 0 || to >= sources.length || from === to) return;
+  sources.splice(from, 1);
+  sources.splice(to, 0, source);
+  // 导出依赖 items 的顺序，移动整份文件时保留它的页序和选页状态。
+  items = sources.flatMap(sourceMembers);
+  renderSelection();
+  if (focusMove) {
+    const card = $(source.id);
+    const control = card.querySelector('[data-move="' + focusMove + '"]:enabled') ||
+      card.querySelector('[data-move]:enabled');
+    control?.focus();
+  }
 }
+function showDropTarget(card) {
+  if (dropTarget === card) return;
+  dropTarget?.classList.remove('drop-target');
+  dropTarget = card;
+  dropTarget?.classList.add('drop-target');
+}
+function clearSourceDrag() {
+  draggedCard?.classList.remove('dragging');
+  draggedCard = null;
+  showDropTarget(null);
+}
+const fileGrid = $('items');
+fileGrid.ondragover = e => {
+  if (!draggedCard) return;
+  const target = e.target.closest('.file-card');
+  const canMove = target && target !== draggedCard;
+  showDropTarget(canMove ? target : null);
+  if (!canMove) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+};
+fileGrid.ondragleave = e => {
+  if (!fileGrid.contains(e.relatedTarget)) showDropTarget(null);
+};
+fileGrid.ondrop = e => {
+  if (!draggedCard) return;
+  e.preventDefault();
+  const source = sources.find(source => source.id === draggedCard.id);
+  const target = e.target.closest('.file-card');
+  const to = sources.findIndex(source => source.id === target?.id);
+  clearSourceDrag();
+  moveSource(source, to);
+};
 function renderSelection(){
-  thumbnailObserver?.disconnect();$('items').replaceChildren();$('selection').hidden=!sources.length;$('file-actions').hidden=!sources.length;
+  clearSourceDrag();
+  thumbnailObserver?.disconnect();fileGrid.replaceChildren();$('selection').hidden=!sources.length;$('file-actions').hidden=!sources.length;
   sources.forEach((source,index)=>{
     const members=sourceMembers(source),cover=members.find(i=>i.selected)||members[0];if(!cover)return;
     const card=element('article','item-card file-card');card.id=source.id;
     const top=element('div','item-top'),label=element('label'),check=document.createElement('input');check.type='checkbox';check.dataset.fileCheck=source.id;check.disabled=busy;check.setAttribute('aria-label','选择文件 '+source.file.name);
     check.onchange=()=>{members.forEach(i=>i.selected=check.checked);refreshSelection();};label.append(check,element('span','item-order',String(index+1).padStart(2,'0')));
-    const remove=element('button','file-remove batch-control');UIIcons.set(remove,'close','移除 '+source.file.name);remove.onclick=()=>removeSource(source);remove.disabled=busy;top.append(label,remove);
+    const handle = element('span', 'icon-button file-drag-handle');
+    handle.append(icon('grip'));
+    handle.title = '拖到另一张卡片以排序';
+    handle.setAttribute('aria-hidden', 'true');
+    handle.hidden = sources.length < 2;
+    handle.draggable = !busy && !handle.hidden;
+    handle.ondragstart = e => {
+      if (busy || !handle.draggable) {e.preventDefault(); return;}
+      e.dataTransfer.effectAllowed = 'move';
+      // 设置内部拖动数据，区分卡片排序与系统文件上传。
+      e.dataTransfer.setData('application/x-material-source', source.id);
+      e.dataTransfer.setDragImage(card, card.offsetWidth / 2, 24);
+      draggedCard = card;
+      card.classList.add('dragging');
+    };
+    handle.ondragend = clearSourceDrag;
+    const remove=element('button','file-remove batch-control');UIIcons.set(remove,'close','移除 '+source.file.name);remove.onclick=()=>removeSource(source);remove.disabled=busy;top.append(label,handle,remove);
     const thumb=element('button','item-thumb');thumb.dataset.itemId=cover.id;thumb.disabled=busy;thumb.setAttribute('aria-label','打开 '+source.file.name);thumb.title='编辑 '+source.file.name;
     if(cover.thumbUrl){const im=new Image();im.src=cover.thumbUrl;im.alt=source.file.name;thumb.append(im);}else thumb.append(element('span','item-placeholder','预览加载中…'));
     thumb.onclick=()=>openSource(source);
@@ -106,9 +206,22 @@ function renderSelection(){
     const meta=element('p','file-meta');meta.dataset.fileCount=source.id;
     const bottom=element('div','file-actions'),status=element('span','edited-tag',members.some(i=>PageEdit.changed(i))?'已编辑':'');
     const tools=element('div','file-tools');
-    for(const delta of [-1,1]){const button=element('button','batch-control');UIIcons.set(button,delta<0?'up':'down',(delta<0?'前移文件 ':'后移文件 ')+source.file.name);button.dataset.move=delta;button.dataset.boundary=String(delta<0?index===0:index===sources.length-1);button.disabled=busy||button.dataset.boundary==='true';button.onclick=()=>moveSource(source,delta);tools.append(button);}
+    for (const [move, destination, name, label] of [
+      ['top', 0, 'top', '置顶文件'],
+      ['-1', index - 1, 'up', '前移文件'],
+      ['1', index + 1, 'down', '后移文件']
+    ]) {
+      const button = element('button', 'batch-control');
+      UIIcons.set(button, name, label + ' ' + source.file.name);
+      button.dataset.move = move;
+      const atBoundary = destination < 0 || destination >= sources.length || destination === index;
+      button.dataset.boundary = String(atBoundary);
+      button.disabled = busy || atBoundary;
+      button.onclick = () => moveSource(source, destination, move);
+      tools.append(button);
+    }
     const edit=element('button','item-edit-button');UIIcons.set(edit,'edit','编辑 '+source.file.name);edit.disabled=busy;edit.onclick=()=>openSource(source);tools.append(edit);
-    bottom.append(status,tools);card.append(top,thumb,title,meta,bottom);$('items').append(card);
+    bottom.append(status,tools);card.append(top,thumb,title,meta,bottom);fileGrid.append(card);
   });refreshSelection();observeThumbnails();
 }
 function observeThumbnails() {
@@ -229,11 +342,18 @@ async function addFiles(fileList) {
 }
 $('files').onchange = e => {addFiles(e.target.files); e.target.value = '';};
 $('drop').onkeydown = e => {if ((e.key === 'Enter' || e.key === ' ') && !busy) {e.preventDefault(); $('files').click();}};
-$('drop').ondragover = e => {e.preventDefault(); if (!busy) $('drop').classList.add('drag');};
+$('drop').ondragover = e => {
+  if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+  e.preventDefault();
+  if (!busy) $('drop').classList.add('drag');
+};
 $('drop').ondragleave = () => $('drop').classList.remove('drag');
 $('drop').ondrop = e => {e.preventDefault(); $('drop').classList.remove('drag'); addFiles(e.dataTransfer.files);};
-$('select-all').onclick = () => {if (!busy) {items.forEach(item => item.selected = true); refreshSelection();}};
-$('select-none').onclick = () => {if (!busy) {items.forEach(item => item.selected = false); refreshSelection();}};
+$('select-all').onchange = e => {
+  if (busy) return;
+  for (const item of items) item.selected = e.target.checked;
+  refreshSelection();
+};
 for (const button of document.querySelectorAll('[data-format]')) button.onclick = () => {
   if (busy) return; format = button.dataset.format;
   document.querySelectorAll('[data-format]').forEach(b => {b.classList.toggle('selected', b === button); b.setAttribute('aria-pressed', String(b === button));}); refreshSelection();
@@ -313,6 +433,10 @@ function clearResults() {
   results = []; $('cards').replaceChildren(); $('results').hidden = true;
 }
 $('clear').onclick = clearResults;
+function updateResultSize(result) {
+  result.sizeBadge.textContent = outputSize(result.blob.size) + ' · 已达标';
+  result.limitLabel.textContent = '本次上限：' + outputSize(result.limitBytes);
+}
 function addResult(result) {
   if (result.blob.size > result.limitBytes) throw new Error('文件大小超出所选上限');
   result.url = URL.createObjectURL(result.blob);
@@ -325,11 +449,14 @@ function addResult(result) {
   thumb.onclick = () => result.pageCount ? openPdfPreview(result) : openPreview(result.url, result.name);
   const body = element('div', 'card-body'), name = element('b', '', result.name); name.title = result.name;
   const meta = element('div', 'card-meta');
-  meta.append(element('span', '', result.pageCount ? result.pageCount + ' 页 · PDF · ' + (result.pdfMode==='native'?'保留原页面':'图片化压缩') : result.width + ' × ' + result.height + ' px'), element('span','badge',size(result.blob.size)+' · 已达标'));
+  result.sizeBadge = element('span', 'badge');
+  result.limitLabel = element('p', 'result-limit');
+  updateResultSize(result);
+  meta.append(element('span', '', result.pageCount ? result.pageCount + ' 页 · PDF · ' + (result.pdfMode==='native'?'保留原页面':'图片化压缩') : result.width + ' × ' + result.height + ' px'), result.sizeBadge);
   const bottom = element('div', 'card-bottom');
   const warning = result.pageCount ? '点击预览，可逐页检查' : (Math.min(result.width,result.height) < 600 || result.parts > 4 ? '请放大检查文字清晰度' : '点击图片可放大检查');
   const link = element('a', '', result.pageCount ? '下载 PDF' : '下载文件'); link.append(icon('download')); link.href = result.url; link.download = result.name;
-  bottom.append(element('span', '', warning), link); body.append(name, meta, element('p','result-limit','本次上限：' + size(result.limitBytes)));
+  bottom.append(element('span', '', warning), link); body.append(name, meta, result.limitLabel);
   if (result.parts) body.append(element('p', 'card-origin', result.parts + ' 项材料 · ' + result.sourceNames.join(' → ')));
   body.append(bottom); card.append(thumb, body); $('cards').append(card);
 }
@@ -420,9 +547,9 @@ $('download-all').onclick = async () => {
   } catch {message('打包失败，请尝试逐个下载。');}
   finally {setBusy(false); $('download-all').textContent = '打包下载 ZIP'; observeThumbnails();}
 };
-setLimit(200);
+refreshSizeUnit();
 
-for(const [id,name,label]of [['select-all','selectAll','全选文件'],['select-none','selectNone','全不选文件'],['reset-size','reset','恢复默认大小'],['clear','trash','清空结果'],['preview-zoom','expand','原尺寸查看'],['close-preview','close','关闭预览'],['pdf-prev','left','上一页'],['pdf-next','right','下一页']])UIIcons.set($(id),name,label);
+for(const [id,name,label]of [['reset-size','reset','恢复默认大小'],['clear','trash','清空结果'],['preview-zoom','expand','原尺寸查看'],['close-preview','close','关闭预览'],['pdf-prev','left','上一页'],['pdf-next','right','下一页']])UIIcons.set($(id),name,label);
 
 // Header help opens on hover or keyboard focus, and stays open across the popup gap.
 {

@@ -4,8 +4,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="PDF、PNG、JPG、JPEG 本地压缩，自选文件及 PDF 页面，输出 PDF、PNG、JPG、JPEG，大小上限可调，默认 200KB。">
 <title>轻材料 · 网申材料压缩</title>
-<link rel="stylesheet" href="style.css?v=help-layout1">
-<script defer src="vendor/pdf.min.js"></script><script defer src="vendor/jszip.min.js"></script><script defer src="vendor/pdf-lib.min.js"></script><script defer src="compress.js"></script><script defer src="ui-icons.js?v=files4"></script><script defer src="page-edit.js?v=files4"></script><script defer src="pdf-export.js?v=files4"></script><script defer src="app.js?v=header3"></script>
+<link rel="stylesheet" href="style.css?v=select-toggle1">
+<script defer src="vendor/pdf.min.js"></script><script defer src="vendor/jszip.min.js"></script><script defer src="vendor/pdf-lib.min.js"></script><script defer src="compress.js"></script><script defer src="ui-icons.js?v=select-toggle1"></script><script defer src="page-edit.js?v=files4"></script><script defer src="pdf-export.js?v=files4"></script><script defer src="app.js?v=select-toggle1"></script>
 </head>
 <body>
 <a class="skip-link" href="#workbench">跳转到材料工作区</a>
@@ -13,14 +13,24 @@
 <main id="workbench">
 
 <div class="workbench-layout">
-<section class="materials work-panel" aria-labelledby="materials-title"><div class="workspace-head panel-head"><div><h2 id="materials-title">1. 整理材料</h2><span id="material-total">尚未添加文件</span></div><div id="file-actions" class="selection-actions" hidden><button id="select-all" class="text-button batch-control">全选文件</button><button id="select-none" class="text-button batch-control">全不选文件</button></div></div>
+<section class="materials work-panel" aria-labelledby="materials-title"><div class="workspace-head panel-head"><div><h2 id="materials-title">1. 整理材料</h2><span id="material-total">尚未添加文件</span></div><div id="file-actions" class="selection-actions" hidden><label class="icon-button" title="全选文件"><input id="select-all" class="batch-control" type="checkbox" aria-label="全选文件"></label></div></div>
 <label id="drop" class="drop" tabindex="0" role="button" aria-label="选择材料文件"><input id="files" type="file" accept="application/pdf,image/png,image/jpeg,.pdf,.png,.jpg,.jpeg" multiple hidden><span class="upload-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span><b id="drop-title">拖入文件，或点击添加</b><small>PDF、PNG、JPG、JPEG · 单份 ≤ 50MB</small><span class="upload-action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>添加材料</span></span></label>
 <div id="selection" hidden><span id="item-total" hidden></span><div id="items" class="items" aria-label="已添加文件"></div></div>
 </section>
 <aside class="output-settings work-panel" aria-labelledby="output-title"><div class="setting-title panel-head"><h2 id="output-title">2. 导出</h2><span id="selection-count" aria-live="polite">尚未添加材料</span></div>
 <div class="setting-group"><span class="field-label" id="format-label">输出格式</span><div class="segments output-formats" role="group" aria-labelledby="format-label"><button type="button" data-format="pdf" class="batch-control" aria-pressed="false">PDF</button><button type="button" data-format="png" class="batch-control" aria-pressed="false">PNG</button><button type="button" data-format="jpg" class="selected batch-control" aria-pressed="true">JPG</button><button type="button" data-format="jpeg" class="batch-control" aria-pressed="false">JPEG</button></div></div>
 <div class="setting-group"><span class="field-label" id="mode-label">输出方式</span><div class="mode-options" role="group" aria-labelledby="mode-label"><button type="button" data-mode="merge" class="mode-button selected batch-control" aria-pressed="true"><span class="mode-indicator" aria-hidden="true"></span><span><b id="merge-title">合并为一张长图</b><small id="merge-description">所选内容依次纵向拼接</small></span></button><button type="button" data-mode="separate" class="mode-button batch-control" aria-pressed="false"><span class="mode-indicator" aria-hidden="true"></span><span><b>分别导出文件</b></span></button></div></div>
-<div class="size-control setting-group"><div class="size-heading"><label for="size-slider" id="limit-label">整张长图大小上限</label><button id="reset-size" class="text-button batch-control" type="button">恢复默认</button></div><div class="size-entry"><span>≤</span><input id="size-value" class="batch-control" type="number" min="50" max="10000" step="1" value="200" aria-label="大小上限（KB）"><span>KB</span></div><input id="size-slider" class="batch-control" type="range" min="0" max="1000" step="1" value="262" aria-label="文件大小上限" aria-valuetext="200KB"><div class="size-ticks" aria-hidden="true"><span>50KB</span><span>200KB</span><span>1MB</span><span>10MB</span></div></div>
+<div class="size-control setting-group">
+  <div class="size-heading"><label for="size-slider" id="limit-label">整张长图大小上限</label><button id="reset-size" class="text-button batch-control" type="button">恢复默认</button></div>
+  <div class="size-entry">
+    <span aria-hidden="true">≤</span>
+    <input id="size-value" class="batch-control" type="number" min="50" max="10000" step="1" value="200" required aria-label="大小上限（KB）" aria-describedby="size-conversion">
+    <select id="size-unit" class="batch-control" aria-label="输出大小单位"><option value="KB">KB</option><option value="MB">MB</option></select>
+  </div>
+  <input id="size-slider" class="batch-control" type="range" min="0" max="1000" step="1" value="262" aria-label="文件大小上限" aria-valuetext="200 KB">
+  <div class="size-ticks" aria-hidden="true"><span data-bytes="50000">50 KB</span><span data-bytes="200000">200 KB</span><span data-bytes="1000000">1,000 KB</span><span data-bytes="10000000">10,000 KB</span></div>
+  <p class="size-conversion" id="size-conversion">1MB=1000KB</p>
+</div>
 <div class="generate-row"><span id="output-summary" aria-live="polite">所选材料 → 1 张长图 · ≤ 200KB</span><button id="convert" class="primary" disabled>生成长图并压缩</button><details class="size-help"><summary>格式与大小说明</summary><p class="format-note" id="format-note"></p><p class="hint" id="format-hint">文件大小是上限，实际结果可能更小。请放大检查文字清晰度。</p></details></div>
 <div class="progress-area" hidden id="progress-area"><div><span id="progress-text" role="status" aria-live="polite"></span><button id="cancel" class="text-button">取消</button></div><progress id="progress" max="100" value="0"></progress></div><p id="message" role="status" aria-live="polite"></p>
 </aside></div>

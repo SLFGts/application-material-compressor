@@ -1,0 +1,10 @@
+{
+  "name": "qingcailiao-tests",
+  "private": true,
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.61.0"
+  }
+}
